@@ -1,9 +1,14 @@
 package com.uid2.attestation.azure;
 
+import com.azure.core.exception.ClientAuthenticationException;
+import com.azure.core.exception.HttpResponseException;
+import com.azure.core.exception.ResourceNotFoundException;
 import com.azure.identity.ManagedIdentityCredentialBuilder;
 import com.azure.security.keyvault.secrets.SecretClientBuilder;
 import com.google.common.base.Strings;
 import com.uid2.enclave.IOperatorKeyRetriever;
+import com.uid2.enclave.OperatorKeyRetrievalException;
+import com.uid2.enclave.OperatorKeyRetrievalException.Reason;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,9 +40,18 @@ public class AzureVaultOperatorKeyRetriever implements IOperatorKeyRetriever {
                 .credential(new ManagedIdentityCredentialBuilder().build())
                 .buildClient();
 
-        var retrievedSecret = secretClient.getSecret(secretName);
-
-        LOGGER.info("OperatorKey secret is loaded.");
-        return retrievedSecret.getValue();
+        try {
+            var retrievedSecret = secretClient.getSecret(secretName);
+            LOGGER.info("OperatorKey secret is loaded.");
+            return retrievedSecret.getValue();
+        } catch (ResourceNotFoundException e) {
+            throw new OperatorKeyRetrievalException(Reason.NOT_FOUND, e.getMessage(), e);
+        } catch (HttpResponseException e) {
+            if (e instanceof ClientAuthenticationException
+                    || (e.getResponse() != null && e.getResponse().getStatusCode() == 403)) {
+                throw new OperatorKeyRetrievalException(Reason.PERMISSION_DENIED, e.getMessage(), e);
+            }
+            throw e;
+        }
     }
 }
